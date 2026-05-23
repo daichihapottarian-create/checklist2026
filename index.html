@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>調剤報酬改定2026 対応チェックリスト</title>
+    <!-- Tailwind CSS (CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- CSV Parser (PapaParse) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    
+    <!-- Tailwind カスタム設定 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#0ea5e9', // 医療系に合う清潔感のあるスカイブルー
+                        primaryDark: '#0284c7',
+                        secondary: '#10b981', // 達成感を表すグリーン
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* モバイル特有のタップハイライトを無効化 */
+        body { -webkit-tap-highlight-color: transparent; }
+        
+        /* タスクカードのアニメーション */
+        .task-card {
+            transition: all 0.3s ease;
+        }
+        .task-checked {
+            opacity: 0.55;
+            background-color: #f8fafc; /* slate-50 */
+        }
+        .task-title-checked {
+            text-decoration: line-through;
+            color: #64748b; /* slate-500 */
+        }
+        
+        /* オリジナルチェックボックスのスタイリング */
+        .checkbox-custom {
+            appearance: none;
+            background-color: #fff;
+            margin: 0;
+            color: currentColor;
+            width: 1.75rem;
+            height: 1.75rem;
+            border: 2px solid #cbd5e1; /* slate-300 */
+            border-radius: 50%; /* 丸みを帯びた親しみやすいデザイン */
+            display: grid;
+            place-content: center;
+            transition: all 0.2s ease-in-out;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .checkbox-custom::before {
+            content: "";
+            width: 0.85rem;
+            height: 0.85rem;
+            clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+            transform: scale(0);
+            transform-origin: center;
+            transition: 120ms transform ease-in-out;
+            background-color: white;
+        }
+        .checkbox-custom:checked {
+            background-color: #10b981; /* チェック時はグリーン */
+            border-color: #10b981;
+        }
+        .checkbox-custom:checked::before {
+            transform: scale(1);
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans antialiased min-h-screen pb-20">
+
+    <!-- ここにスプレッドシートのCSV公開URLを貼り付けます -->
+    <script>
+        const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSuOdHiiQNFaPJ0h4_j0m9d8YNtXBFXlziPcEQrkeGIA5CmFUmax92u2JbtaNdiCLaDwDpXX29Skvgg/pub?gid=0&single=true&output=csv';
+        const STORAGE_KEY = 'pharmacy_checklist_2026_state';
+    </script>
+
+    <div class="max-w-md mx-auto bg-white min-h-screen shadow-md relative">
+        
+        <!-- ヘッダー -->
+        <header class="bg-primary text-white p-4 sticky top-0 z-10 shadow-sm">
+            <h1 class="text-lg font-bold text-center">2026年度 調剤報酬改定<br>対応チェックリスト</h1>
+        </header>
+
+        <!-- メインコンテンツ -->
+        <main class="p-4">
+            
+            <!-- エラーメッセージ用（初期表示またはURL未設定時） -->
+            <div id="error-message" class="hidden bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-4 rounded">
+                <p class="font-bold">設定エラー</p>
+                <p class="text-sm mt-1">スプレッドシートのCSV URLが設定されていません。コード内の <code>CSV_URL</code> を書き換えてください。</p>
+            </div>
+
+            <!-- ローディング表示 -->
+            <div id="loading" class="flex justify-center items-center py-10">
+                <div class="animate-spin rounded-full h-10 w-10 border-4 border-primary border-t-transparent"></div>
+            </div>
+
+            <div id="app-content" class="hidden">
+                <!-- 職種タブ (メインタブ) -->
+                <div class="flex space-x-1 bg-slate-200 p-1 rounded-lg mb-4" id="role-tabs">
+                    <!-- JSで動的に生成 -->
+                </div>
+
+                <!-- 時期タブ (サブタブ) -->
+                <div class="flex space-x-4 border-b-2 border-slate-200 mb-4" id="period-tabs">
+                    <!-- JSで動的に生成 -->
+                </div>
+
+                <!-- プログレスバー -->
+                <div class="mb-4">
+                    <div class="flex justify-between text-xs text-slate-500 mb-1">
+                        <span>達成率</span>
+                        <span id="progress-text" class="font-bold text-primary">0%</span>
+                    </div>
+                    <div class="w-full bg-slate-200 rounded-full h-2.5">
+                        <div id="progress-bar" class="bg-secondary h-2.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <!-- タスクリスト -->
+                <div id="task-list" class="space-y-3">
+                    <!-- JSで動的に生成 -->
+                </div>
+                
+                <!-- タスクゼロ時のメッセージ -->
+                <div id="empty-message" class="hidden text-center py-10 text-slate-500">
+                    <svg class="w-12 h-12 mx-auto mb-2 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
+                    <p>このカテゴリーのタスクはありません</p>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- アプリケーション・ロジック -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // UI要素の取得
+            const elLoading = document.getElementById('loading');
+            const elAppContent = document.getElementById('app-content');
+            const elErrorMessage = document.getElementById('error-message');
+            const elRoleTabs = document.getElementById('role-tabs');
+            const elPeriodTabs = document.getElementById('period-tabs');
+            const elTaskList = document.getElementById('task-list');
+            const elEmptyMessage = document.getElementById('empty-message');
+            const elProgressBar = document.getElementById('progress-bar');
+            const elProgressText = document.getElementById('progress-text');
+
+            // データステート
+            let allTasks = [];
+            let roles = ['管理薬剤師', '一般薬剤師', '事務員'];
+            let periods = ['5/31まで', '6/1以降'];
+            let currentRole = roles[0];
+            let currentPeriod = periods[0];
+            let checkState = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+
+            // 1. 初期チェック
+            if (CSV_URL.includes('ここにスプレッドシートのCSV URL')) {
+                elLoading.classList.add('hidden');
+                elErrorMessage.classList.remove('hidden');
+                return;
+            }
+
+            // 2. CSVデータの取得とパース
+            Papa.parse(CSV_URL, {
+                download: true,
+                header: false, // カラム名ではなくインデックスで取得(A=0, B=1, C=2, D=3)
+                skipEmptyLines: true,
+                complete: function(results) {
+                    const data = results.data;
+                    
+                    // 1行目はヘッダーとみなし除外
+                    if (data.length > 0 && data[0][0].includes('職種')) {
+                        data.shift();
+                    }
+
+                    // データの整形
+                    allTasks = data.map((row, index) => {
+                        return {
+                            id: `task_${index}`, // DOM用のユニークID
+                            role: (row[0] || '').trim(),
+                            period: (row[1] || '').trim(),
+                            title: (row[2] || '').trim(),
+                            description: (row[3] || '').trim(),
+                            // ストレージ保存用の一意のキー
+                            storageKey: `${(row[0]||'').trim()}_${(row[1]||'').trim()}_${(row[2]||'').trim()}`
+                        };
+                    }).filter(task => task.title !== ''); // タイトルが空の行は除外
+
+                    // 初期化レンダリング
+                    elLoading.classList.add('hidden');
+                    elAppContent.classList.remove('hidden');
+                    renderRoleTabs();
+                    renderPeriodTabs();
+                    renderTasks();
+                },
+                error: function(err) {
+                    elLoading.classList.add('hidden');
+                    elErrorMessage.innerHTML = `<p class="font-bold">通信エラー</p><p class="text-sm mt-1">データを取得できませんでした。URLが間違っていないか、公開設定がされているか確認してください。</p>`;
+                    elErrorMessage.classList.remove('hidden');
+                }
+            });
+
+            // タブの描画（職種）
+            function renderRoleTabs() {
+                elRoleTabs.innerHTML = '';
+                roles.forEach(role => {
+                    const isActive = role === currentRole;
+                    const btn = document.createElement('button');
+                    btn.className = `flex-1 py-2 px-1 text-sm font-medium rounded-md transition-colors duration-200 ${
+                        isActive 
+                        ? 'bg-white text-primary shadow-sm' 
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`;
+                    btn.textContent = role;
+                    btn.onclick = () => {
+                        currentRole = role;
+                        renderRoleTabs();
+                        renderTasks();
+                    };
+                    elRoleTabs.appendChild(btn);
+                });
+            }
+
+            // タブの描画（時期）
+            function renderPeriodTabs() {
+                elPeriodTabs.innerHTML = '';
+                periods.forEach(period => {
+                    const isActive = period === currentPeriod;
+                    const btn = document.createElement('button');
+                    btn.className = `py-3 px-4 text-sm font-bold border-b-2 transition-colors duration-200 ${
+                        isActive 
+                        ? 'border-primary text-primary' 
+                        : 'border-transparent text-slate-400 hover:text-slate-600'
+                    }`;
+                    btn.textContent = period;
+                    btn.onclick = () => {
+                        currentPeriod = period;
+                        renderPeriodTabs();
+                        renderTasks();
+                    };
+                    elPeriodTabs.appendChild(btn);
+                });
+            }
+
+            // タスクリストの描画
+            function renderTasks() {
+                elTaskList.innerHTML = '';
+                
+                // 現在のタブに合うタスクをフィルタリング
+                const filteredTasks = allTasks.filter(task => 
+                    task.role === currentRole && task.period === currentPeriod
+                );
+
+                if (filteredTasks.length === 0) {
+                    elEmptyMessage.classList.remove('hidden');
+                    updateProgress(0, 0);
+                    return;
+                } else {
+                    elEmptyMessage.classList.add('hidden');
+                }
+
+                let completedCount = 0;
+
+                filteredTasks.forEach(task => {
+                    const isChecked = checkState[task.storageKey] === true;
+                    if (isChecked) completedCount++;
+
+                    // カードコンテナ
+                    const card = document.createElement('label');
+                    card.className = `task-card block bg-white border border-slate-200 rounded-lg p-4 shadow-sm cursor-pointer ${isChecked ? 'task-checked' : ''}`;
+                    
+                    const flexContainer = document.createElement('div');
+                    flexContainer.className = 'flex items-start space-x-3';
+
+                    // チェックボックス
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.className = 'checkbox-custom mt-1';
+                    checkbox.checked = isChecked;
+                    checkbox.addEventListener('change', (e) => {
+                        toggleCheck(task.storageKey, e.target.checked, card, titleEl);
+                    });
+
+                    // テキストコンテナ
+                    const textDiv = document.createElement('div');
+                    textDiv.className = 'flex-1';
+
+                    // タイトル
+                    const titleEl = document.createElement('h3');
+                    titleEl.className = `font-bold text-slate-800 leading-tight ${isChecked ? 'task-title-checked' : ''}`;
+                    titleEl.textContent = task.title;
+
+                    textDiv.appendChild(titleEl);
+
+                    // 詳細（存在する場合のみ）
+                    if (task.description) {
+                        const descEl = document.createElement('p');
+                        descEl.className = 'mt-2 text-sm text-slate-600 whitespace-pre-wrap';
+                        descEl.textContent = task.description;
+                        textDiv.appendChild(descEl);
+                    }
+
+                    flexContainer.appendChild(checkbox);
+                    flexContainer.appendChild(textDiv);
+                    card.appendChild(flexContainer);
+                    elTaskList.appendChild(card);
+                });
+
+                updateProgress(completedCount, filteredTasks.length);
+            }
+
+            // チェックボックスのトグル処理
+            function toggleCheck(storageKey, isChecked, cardEl, titleEl) {
+                // 状態を更新
+                checkState[storageKey] = isChecked;
+                // LocalStorageに保存
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(checkState));
+
+                // アニメーション用のクラス切り替え
+                if (isChecked) {
+                    cardEl.classList.add('task-checked');
+                    titleEl.classList.add('task-title-checked');
+                } else {
+                    cardEl.classList.remove('task-checked');
+                    titleEl.classList.remove('task-title-checked');
+                }
+
+                // プログレスバーの再計算
+                const filteredTasks = allTasks.filter(task => 
+                    task.role === currentRole && task.period === currentPeriod
+                );
+                const completedCount = filteredTasks.filter(t => checkState[t.storageKey]).length;
+                updateProgress(completedCount, filteredTasks.length);
+            }
+
+            // 進捗バーの更新
+            function updateProgress(completed, total) {
+                if (total === 0) {
+                    elProgressBar.style.width = '0%';
+                    elProgressText.textContent = '0%';
+                    return;
+                }
+                const percentage = Math.round((completed / total) * 100);
+                elProgressBar.style.width = `${percentage}%`;
+                elProgressText.textContent = `${percentage}%`;
+            }
+        });
+    </script>
+</body>
+</html>
